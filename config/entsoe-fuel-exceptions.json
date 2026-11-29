@@ -16,6 +16,54 @@
       "decided_by": "C. Shearer",
       "decided_on": "2026-10-29",
       "ref": "chienleng/global-coal-generation-tracker#48"
+    },
+    {
+      "id": "DK_CA-studstrup-3-biomass-2024",
+      "area": "DK_CA",
+      "unit_eic": "45W000000000036L",
+      "unit_name": "Studstrupvaerket 3",
+      "reviewed_names": ["Studstrupvaerket 3"],
+      "from_month": "2024-01",
+      "to_month": null,
+      "source_psr": "B05",
+      "treatment": "count_as_other_fuel",
+      "counted_psr": "B01",
+      "reason": "Studstrup 3. GEM retired the coal unit in 2016 and lists it as biomass; ENTSO-E reported no coal for it 2019-2023 and labels it hard coal (B05) again from 2024 (1.3-1.4 TWh a year). With it, DK_CA unit coal exceeds ENTSO-E's A75 country total.",
+      "decided_by": "C. Shearer",
+      "decided_on": "2026-11-23",
+      "ref": "chienleng/global-coal-generation-tracker#48"
+    },
+    {
+      "id": "DK_CA-fyn-7-gas-2025",
+      "area": "DK_CA",
+      "unit_eic": "45W000000000035N",
+      "unit_name": "Fynsvaerket 7",
+      "reviewed_names": ["Fynsvaerket 7"],
+      "from_month": "2025-01",
+      "to_month": null,
+      "source_psr": "B05",
+      "treatment": "count_as_other_fuel",
+      "counted_psr": "B04",
+      "reason": "Fyn 7. GEM retired the coal unit in 2024 and lists its successor as gas/oil; ENTSO-E still labels it hard coal (B05) in 2025-2026 (0.12-0.17 TWh a year). Coal up to 2024.",
+      "decided_by": "C. Shearer",
+      "decided_on": "2026-11-23",
+      "ref": "chienleng/global-coal-generation-tracker#48"
+    },
+    {
+      "id": "ES-abono-2-gas-2025",
+      "area": "ES",
+      "unit_eic": "18WABO2-12345-DY",
+      "unit_name": "ABOÑO 2",
+      "reviewed_names": ["ABOÑO 2", "ABO¿O 2"],
+      "from_month": "2025-03",
+      "to_month": null,
+      "source_psr": "B05",
+      "treatment": "count_as_other_fuel",
+      "counted_psr": "B04",
+      "reason": "Aboño 2. GEM retired the coal unit in 2025 and lists it as a gas combined cycle; ENTSO-E reports coal to February 2025, nothing March-June, and hard coal (B05) again from July 2025. Coal up to February 2025.",
+      "decided_by": "C. Shearer",
+      "decided_on": "2026-11-23",
+      "ref": "chienleng/global-coal-generation-tracker#48"
     }
   ]
 }
