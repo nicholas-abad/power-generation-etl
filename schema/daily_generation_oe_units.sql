@@ -18,7 +18,7 @@
 --
 -- One facility_name per unit, from its newest named row: the loader revises the
 -- name only for the window it reloads, so after a rename older days would keep
--- the old name, split the unit and drop out of the tracker's join.
+-- the old name and split the unit into two rows per week and two display names.
 --
 -- Example: Bayswater BW01, injection, coal_black, stamped 2025-03-04 00:00 AEST
 -- with 12,345 MWh, becomes (day 2025-03-04, facility_name 'Bayswater',

@@ -534,7 +534,8 @@ jobs:
   # only start_override, then older years with both), so a timed-out dispatch
   # never leaves the next weekly run a window it cannot finish. A month that
   # fails while a later one loads is not fetched again by the weekly window:
-  # dispatch it with start_override/end_override (the failure issue names it).
+  # dispatch it with start_override/end_override (the run's reconcile and
+  # "Fail on partial extraction" logs name it).
   # ─────────────────────────────────────────────
   extract-oe-all-fuels:
     # After the facility job (same API key); !cancelled(), not always(): a
@@ -672,8 +673,10 @@ jobs:
         # Per grid, over the days its extraction covered (its metadata's
         # start/end, after the last-complete-day cap). A grid with nothing new
         # to extract writes no metadata and is skipped.
+        # Every grid is checked, so one failing grid does not hide the other.
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          failed=0
           for network in NEM WEM; do
             meta=$(ls extracted_data/$network/extraction_metadata_*.json 2>/dev/null | head -1 || true)
             if [ -z "$meta" ]; then
@@ -682,8 +685,9 @@ jobs:
             fi
             uv run python src/check_oe_all_fuels.py reconcile \
               "$(jq -r .start_date "$meta")" "$(jq -r .end_date "$meta")" \
-              "extracted_data/$network/oe_all_fuels/$network/manifest.jsonl"
+              "extracted_data/$network/oe_all_fuels/$network/manifest.jsonl" || failed=1
           done
+          exit "$failed"
 
       - name: Fail on partial extraction
         # Also after a failed reconcile, so the failed network-months are printed.
