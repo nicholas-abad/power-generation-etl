@@ -24,6 +24,7 @@ from sqlalchemy import create_engine
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import check_daily_rollups  # noqa: E402
+import get_latest_date  # noqa: E402
 from local_postgres import local_settings, verify_local_connection  # noqa: E402
 
 TABLES = [
@@ -295,3 +296,14 @@ def test_the_rollup_check_catches_a_stale_australian_unit_view(db):
         cur.execute("DELETE FROM ingestion.oe_unit_generation_all_fuels WHERE unit_code = 'W1'")
         cur.execute("REFRESH MATERIALIZED VIEW mv_oe_all_fuels_unit_monthly")  # monthly only
     assert check_daily_rollups.main() == 1
+
+
+def test_the_weekly_australian_unit_window_starts_at_the_grid_furthest_behind(db, monkeypatch):
+    # NEM's newest row is 2 March, WEM's 14 January (UTC dates, as for "oe"):
+    # starting at NEM's would leave WEM's gap unfetched for good.
+    params = {k: v for k, v in db.info.dsn_parameters.items() if k in ("host", "port", "user", "dbname")}
+    monkeypatch.setattr(get_latest_date, "get_connection_url", lambda: "postgresql+psycopg2://")
+    monkeypatch.setattr(
+        get_latest_date, "create_engine", lambda url: create_engine(url, connect_args=params)
+    )
+    assert get_latest_date.get_latest_date("oe_all_fuels") == "2026-01-14"

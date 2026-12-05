@@ -121,8 +121,7 @@ on `plant_key = plant` and `unit_key = unit`). Australia's unit map joins unit c
 rows lack: where migration 027 is applied, use `mv_oe_unit_daily` / `oe_unit_weekly`
 (`plant_key = facility_name`, `unit_key = unit_code`, as `unit_gem_map` keys them); elsewhere the
 tracker places Australia by facility, so use the facility rows. Migration 027 needs 022, Open
-Electricity's per-unit table, which only staging has, and that table is loaded by hand, not by the
-weekly run. Dedicated GEM-unit daily views, and their place in the
+Electricity's per-unit table, which the weekly run loads (`extract-oe-all-fuels`). Dedicated GEM-unit daily views, and their place in the
 surface check, come with a later change.
 
 **Surface lists.** Add the new names to `TRANSITIONAL` first, then to `SURFACE` once production
