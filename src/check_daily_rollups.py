@@ -1,12 +1,13 @@
 """Daily views reconcile with the monthly views the tracker reads.
 
-For every daily view whose migration is applied (024, 025), the daily rows summed
+For every daily view whose migration is applied (024, 025, 027), the daily rows summed
 by month must equal the coal-filtered monthly view at the same key: no key-month
 on only one side, no difference beyond float noise. Australia is the exception:
 its days are on the network-local date while its monthly view uses UTC months, so
 its local months are rebuilt from the raw facility rows with the same filter.
 That catches a stale or failed refresh, not a divergence from what
-mv_oe_plant_monthly reads. Also flags any row that claims more than a day of
+mv_oe_plant_monthly reads. Australia per unit (027) compares with
+mv_oe_all_fuels_unit_monthly, which already uses local months. Also flags any row that claims more than a day of
 coverage without being marked unknown (overlapping intervals).
 
 Read-only. Exit codes: 0 ok, 1 mismatch, 2 configuration/connection error.
@@ -68,6 +69,14 @@ ROLLUPS = {
         "facility_code, fueltech, SUM(generation_mwh) AS g "
         "FROM ingestion.oe_facility_generation_data "
         "WHERE fueltech IN ('coal_black', 'coal_brown') GROUP BY 1, 2, 3",
+    ),
+    # Australia per unit (027): the monthly view already uses local months.
+    "mv_oe_unit_daily": Rollup(
+        ("network_code", "unit_code"),
+        "SELECT month AS m, network_code, unit_code, SUM(energy_mwh) AS g "
+        "FROM mv_oe_all_fuels_unit_monthly "
+        "WHERE direction = 'injection' AND fueltech IN ('coal_black', 'coal_brown') "
+        "GROUP BY 1, 2, 3",
     ),
 }
 

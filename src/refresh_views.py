@@ -78,6 +78,7 @@ MIGRATION_VIEWS = {
     "mv_oe_plant_daily": "024",
     "mv_occto_unit_daily": "025",
     "mv_chile_fuel_group_monthly": "026",
+    "mv_oe_unit_daily": "027",
 }
 # Views grouped by config/fuel-groups.json: the groups are synced from the
 # file, and an unmapped source label fails, before the view is refreshed.
@@ -138,7 +139,10 @@ def installed_migration_views(cursor, views: list[str]) -> list[str]:
 # migration still refreshes cleanly.
 STAGING_VIEWS = {
     "chile_all_fuels": ["mv_chile_all_fuels_plant_monthly"],  # migration 019
-    "oe_all_fuels": ["mv_oe_all_fuels_unit_monthly"],  # migration 022
+    "oe_all_fuels": [
+        "mv_oe_all_fuels_unit_monthly",  # migration 022
+        "mv_oe_unit_daily",  # migration 027
+    ],
 }
 
 
