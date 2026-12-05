@@ -92,6 +92,15 @@ def test_the_australian_views_are_refreshed_after_a_partial_load():
     assert "--source oe_all_fuels" in step["run"]
 
 
+def test_the_australian_reconcile_fails_when_a_grid_wrote_nothing(tmp_path):
+    # A local run once wrote the extractor's output outside extracted_data/;
+    # the job loaded nothing, reconciled nothing and passed.
+    script = next(s for s in OE_ALL_FUELS["steps"] if s["name"].startswith("Reconcile"))["run"]
+    (tmp_path / "extracted_data").mkdir()
+    rc = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True)
+    assert rc.returncode == 1 and "NEM: no extraction metadata" in rc.stdout
+
+
 @pytest.mark.parametrize("job,migration,table", GUARDED)
 def test_refresh_views_runs_after_a_partial_all_fuel_load(job, migration, table):
     # Also so check-daily-rollups (after refresh-views) never compares a

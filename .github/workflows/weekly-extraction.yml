@@ -671,8 +671,10 @@ jobs:
         # Also after a failed load, so it names the days that are missing.
         if: ${{ !cancelled() && steps.guard.outputs.applied == 'true' }}
         # Per grid, over the days its extraction covered (its metadata's
-        # start/end, after the last-complete-day cap). A grid with nothing new
-        # to extract writes no metadata and is skipped.
+        # start/end, after the last-complete-day cap). A grid without metadata
+        # fails: the window starts at the latest stored day, before the last
+        # complete one, so every run has days to extract and a missing
+        # metadata file means the output went elsewhere or was never written.
         # Every grid is checked, so one failing grid does not hide the other.
         run: |
           set -uo pipefail
@@ -680,7 +682,8 @@ jobs:
           for network in NEM WEM; do
             meta=$(ls extracted_data/$network/extraction_metadata_*.json 2>/dev/null | head -1 || true)
             if [ -z "$meta" ]; then
-              echo "$network: nothing extracted"
+              echo "::error::$network: no extraction metadata under extracted_data/$network"
+              failed=1
               continue
             fi
             uv run python src/check_oe_all_fuels.py reconcile \
