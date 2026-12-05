@@ -204,6 +204,15 @@ def load_oe_units(cur):
     unit(ms(2026, 1, 14, 14), 40, "NEM", "Plant A", "A2", fueltech="gas_ocgt")  # not coal
     unit(ms(2026, 1, 14, 16), 50, "WEM", "Plant W", "W1", fueltech="coal_brown")  # 00:00 AWST
     unit(ms(2026, 1, 31, 14), 70, "NEM", "Plant A", "A1")  # 1 February locally
+    # renamed facility: every day takes the newest name, so the unit stays whole
+    unit(ms(2026, 1, 19, 14), 10, "NEM", "Old Name", "R1")
+    unit(ms(2026, 2, 19, 14), 20, "NEM", "New Name", "R1")
+    # mixed labels in a month: the month is coal only if MAX(fueltech) is, as the
+    # monthly view labels it, and then all its days count
+    unit(ms(2026, 3, 1, 14), 30, "NEM", "Plant M", "M1")
+    unit(ms(2026, 3, 2, 14), 10, "NEM", "Plant M", "M1", fueltech="gas_ocgt")  # month is gas
+    unit(ms(2026, 3, 1, 14), 30, "NEM", "Plant M", "M2")
+    unit(ms(2026, 3, 2, 14), 10, "NEM", "Plant M", "M2", fueltech="bioenergy_biomass")  # month is coal
     cur.execute("REFRESH MATERIALIZED VIEW mv_oe_all_fuels_unit_monthly")
     cur.execute("REFRESH MATERIALIZED VIEW mv_oe_unit_daily")
 
@@ -241,7 +250,11 @@ def test_daily_rows_carry_the_right_day_energy_and_completeness(db):
                     " FROM mv_oe_unit_daily ORDER BY 3, 2") == [
         ("Plant A", "A1", "2026-01-15", 100.0, "unknown"),
         ("Plant W", "W1", "2026-01-15", 50.0, "unknown"),
+        ("New Name", "R1", "2026-01-20", 10.0, "unknown"),
         ("Plant A", "A1", "2026-02-01", 70.0, "unknown"),
+        ("New Name", "R1", "2026-02-20", 20.0, "unknown"),
+        ("Plant M", "M2", "2026-03-02", 30.0, "unknown"),
+        ("Plant M", "M2", "2026-03-03", 10.0, "unknown"),
     ]  # fmt: skip
     assert rows(db, "SELECT week_start::text, unit_code, generation_mwh FROM oe_unit_weekly"
                     " WHERE unit_code = 'A1' ORDER BY 1") == [("2026-01-12", "A1", 100.0), ("2026-01-26", "A1", 70.0)]  # fmt: skip

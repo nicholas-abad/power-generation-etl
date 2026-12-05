@@ -1367,7 +1367,7 @@ jobs:
         run: uv run python src/check_totals_drift.py
 
   # ─────────────────────────────────────────────
-  # Daily views reconcile with the monthly views (migrations 024, 025). Skips a
+  # Daily views reconcile with the monthly views (migrations 024, 025, 027). Skips a
   # view whose migration is not applied. Informational for its first runs
   # (continue-on-error); make it blocking, and add it to notify-failure.needs,
   # once it has passed on production.

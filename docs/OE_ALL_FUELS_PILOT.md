@@ -21,7 +21,13 @@ scope. OpenElectricity use for this work is permitted (decided by the user, 2026
 - `public.mv_oe_all_fuels_unit_monthly`: monthly per unit × direction in **network-local months**,
   owned by `etl_writer`, not granted to `dashboard_ro`, refreshed only with
   `refresh_views.py --source oe_all_fuels`.
-- Rollback: `schema/migrations/rollback/022_oe_all_fuels.sql`.
+- `public.mv_oe_unit_daily` and `public.oe_unit_weekly` (migration 027, needs 022): coal days and
+  weeks per unit, keyed like `unit_gem_map` (`facility_name`, `unit_code`), for the tracker's
+  daily and weekly charts. Unlike the monthly view, readable by `dashboard_ro`; refreshed with
+  the monthly view by `refresh_views.py --source oe_all_fuels`. Design:
+  `docs/DAILY_WEEKLY_DRILLDOWN.md`.
+- Rollback: `schema/migrations/rollback/022_oe_all_fuels.sql`, after
+  `schema/migrations/rollback/027_oe_unit_daily.sql` where 027 is applied.
 
 Do not add this table's totals to the facility table's: fossil units appear in both.
 
