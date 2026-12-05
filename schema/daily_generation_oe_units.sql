@@ -1,11 +1,11 @@
 -- Daily and weekly coal generation for Australia per unit (migration 027).
 --
 -- Where migration 022 is applied, the tracker places Australian plants through
--- unit_gem_map, unit by unit (plant_key = facility_name, unit_key = unit_code,
--- e.g. Bayswater / BW01), reading gem_unit_monthly's Open Electricity branch
--- over mv_oe_all_fuels_unit_monthly. mv_oe_plant_daily (024) has one row per
--- facility and fueltech, so it cannot be matched to that map; this view has the
--- map's keys.
+-- unit_gem_map, unit by unit (unit_key = unit_code, e.g. BW01 at Bayswater),
+-- reading gem_unit_monthly's Open Electricity branch over
+-- mv_oe_all_fuels_unit_monthly, which joins on the unit code alone.
+-- mv_oe_plant_daily (024) has one row per facility and fueltech, so it cannot
+-- be matched to that map; this view has the unit code.
 --
 -- Same rows as the monthly view's coal months, so the days add up to them:
 -- injection only, and a unit-month is coal when the monthly view would label it

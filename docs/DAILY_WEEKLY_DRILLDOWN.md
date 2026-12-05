@@ -119,10 +119,12 @@ WHERE plant = $1 ORDER BY day, unit;
 `unit_gem_map`, as `gem_unit_monthly` does (ENTSO-E on `plant_key = plant_name`; India and Japan
 on `plant_key = plant` and `unit_key = unit`). Australia's unit map joins unit codes the facility
 rows lack: where migration 027 is applied, use `mv_oe_unit_daily` / `oe_unit_weekly`
-(`plant_key = facility_name`, `unit_key = unit_code`, as `unit_gem_map` keys them); elsewhere the
+joined on `source_system = 'OE' AND unit_key = unit_code` alone, as `gem_unit_monthly` does
+(`facility_name` is the newest name, for display; after a rename it differs from the map's
+`plant_key` until the next crosswalk run); elsewhere the
 tracker places Australia by facility, so use the facility rows. Migration 027 needs 022, Open
-Electricity's per-unit table, which the weekly run loads (`extract-oe-all-fuels`). Dedicated GEM-unit daily views, and their place in the
-surface check, come with a later change.
+Electricity's per-unit table, which the weekly run loads (`extract-oe-all-fuels`). Dedicated
+GEM-unit daily views, and their place in the surface check, come with a later change.
 
 **Surface lists.** Add the new names to `TRANSITIONAL` first, then to `SURFACE` once production
 has them.

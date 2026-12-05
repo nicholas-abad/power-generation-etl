@@ -1,9 +1,9 @@
 -- Migration 027: daily and weekly coal generation for Australia per unit.
 --
 -- Adds public.mv_oe_unit_daily and public.oe_unit_weekly
--- (schema/daily_generation_oe_units.sql), readable by dashboard_ro, keyed like
--- unit_gem_map's Open Electricity rows (facility_name, unit_code) so the tracker
--- can show daily and weekly figures for Australian plants it places unit by unit
+-- (schema/daily_generation_oe_units.sql), readable by dashboard_ro, per unit
+-- code, the key of unit_gem_map's Open Electricity rows, so the tracker can
+-- show daily and weekly figures for Australian plants it places unit by unit
 -- (tracker issue #46). Nothing existing changes.
 --
 -- Requires migration 022 (ingestion.oe_unit_generation_all_fuels) and refuses to

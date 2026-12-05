@@ -530,7 +530,11 @@ jobs:
   # applied the tracker places Australian plants unit by unit from this table
   # (gem_unit_monthly) and draws their days from mv_oe_unit_daily (027), so it
   # has to stay as fresh as the facility table. Skipped until 022 is applied.
-  # Backfill: start/end overrides, a few years per dispatch.
+  # Backfill: start/end overrides, newest years first (a first dispatch with
+  # only start_override, then older years with both), so a timed-out dispatch
+  # never leaves the next weekly run a window it cannot finish. A month that
+  # fails while a later one loads is not fetched again by the weekly window:
+  # dispatch it with start_override/end_override (the failure issue names it).
   # ─────────────────────────────────────────────
   extract-oe-all-fuels:
     # After the facility job (same API key); !cancelled(), not always(): a
@@ -573,10 +577,12 @@ jobs:
             exit 0
           fi
           echo "applied=true" >> "$GITHUB_OUTPUT"
-          rows=$(q "SELECT EXISTS (SELECT 1 FROM ingestion.oe_unit_generation_all_fuels)")
+          # Both grids: the window starts at the grid furthest behind among the
+          # stored ones, so a grid with no rows would start at the other's date.
+          rows=$(q "SELECT EXISTS (SELECT 1 FROM ingestion.oe_unit_generation_all_fuels WHERE network_code = 'NEM')
+                       AND EXISTS (SELECT 1 FROM ingestion.oe_unit_generation_all_fuels WHERE network_code = 'WEM')")
           if [ "$rows" != "t" ] && [ -z "$START_OVERRIDE" ]; then
-            # The latest stored date would be the 1970 fallback.
-            echo "::error::oe_unit_generation_all_fuels is empty: run the backfill (start_override)"
+            echo "::error::oe_unit_generation_all_fuels lacks NEM or WEM rows: run the backfill (start_override)"
             exit 1
           fi
 
@@ -653,13 +659,16 @@ jobs:
           exit "$failed"
 
       - name: Refresh the per-unit views
-        if: steps.guard.outputs.applied == 'true'
-        # mv_oe_all_fuels_unit_monthly (022) and mv_oe_unit_daily (027, skipped
-        # until applied); the all-views refresh in refresh-views skips both.
+        # Also after a failed part, once another one loaded: the all-views
+        # refresh in refresh-views skips both views, so nothing else would
+        # publish the stored parts. mv_oe_all_fuels_unit_monthly (022) and
+        # mv_oe_unit_daily (027, skipped until applied).
+        if: ${{ !cancelled() && steps.guard.outputs.applied == 'true' && steps.load.outputs.loaded == 'true' }}
         run: uv run python src/refresh_views.py --source oe_all_fuels
 
       - name: Reconcile each grid's manifest with the stored rows
-        if: steps.guard.outputs.applied == 'true'
+        # Also after a failed load, so it names the days that are missing.
+        if: ${{ !cancelled() && steps.guard.outputs.applied == 'true' }}
         # Per grid, over the days its extraction covered (its metadata's
         # start/end, after the last-complete-day cap). A grid with nothing new
         # to extract writes no metadata and is skipped.

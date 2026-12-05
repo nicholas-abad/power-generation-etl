@@ -83,6 +83,15 @@ def test_the_views_are_refreshed_before_reconcile(job, migration, table):
     assert refresh < reconcile
 
 
+def test_the_australian_views_are_refreshed_after_a_partial_load():
+    # The load step fails the job after a bad part, but the parts it stored
+    # must still reach the views: refresh-views' all-views refresh skips them.
+    step = next(s for s in OE_ALL_FUELS["steps"] if s["name"].startswith("Refresh the"))
+    assert step["if"].startswith("${{ !cancelled() && ")
+    assert "steps.load.outputs.loaded == 'true'" in step["if"]
+    assert "--source oe_all_fuels" in step["run"]
+
+
 @pytest.mark.parametrize("job,migration,table", GUARDED)
 def test_refresh_views_runs_after_a_partial_all_fuel_load(job, migration, table):
     # Also so check-daily-rollups (after refresh-views) never compares a
@@ -167,11 +176,27 @@ def test_guard_skips_without_the_ledger_or_its_migration_and_fails_on_an_empty_t
     cur.execute("INSERT INTO ingestion.schema_migrations VALUES ('018', '')")
     assert guard() == (0, "applied=false\n")  # ledger without the migration
     cur.execute("INSERT INTO ingestion.schema_migrations VALUES (%s, '')", (migration,))
-    cur.execute(f"CREATE TABLE ingestion.{table} (timestamp_ms BIGINT)")
+    cur.execute(f"CREATE TABLE ingestion.{table} (timestamp_ms BIGINT, network_code TEXT)")
     assert guard() == (1, "applied=true\n")  # empty: run the backfill
     assert guard("2026-01-01") == (0, "applied=true\n")  # the backfill itself
-    cur.execute(f"INSERT INTO ingestion.{table} VALUES (1)")
+    cur.execute(f"INSERT INTO ingestion.{table} VALUES (1, 'NEM'), (1, 'WEM')")
     assert guard() == (0, "applied=true\n")  # a weekly run
+
+
+def test_the_australian_guard_fails_while_one_grid_has_no_rows(guard_db, tmp_path):
+    # The window starts at the stored grid furthest behind: a grid with no rows
+    # would start at the other grid's date and never get its history.
+    cur, env_db = guard_db
+    cur.execute(
+        "CREATE TABLE ingestion.schema_migrations (version TEXT PRIMARY KEY, notes TEXT)"
+    )
+    cur.execute("INSERT INTO ingestion.schema_migrations VALUES ('022', '')")
+    cur.execute(
+        "CREATE TABLE ingestion.oe_unit_generation_all_fuels (timestamp_ms BIGINT, network_code TEXT)"
+    )
+    cur.execute("INSERT INTO ingestion.oe_unit_generation_all_fuels VALUES (1, 'NEM')")
+    assert _guard(env_db, "", tmp_path, "extract-oe-all-fuels") == (1, "applied=true\n")
+    assert _guard(env_db, "2019-01-01", tmp_path, "extract-oe-all-fuels") == (0, "applied=true\n")
 
 
 @pytest.mark.parametrize("job,migration,table", GUARDED)

@@ -4,7 +4,7 @@ Scope: every OpenElectricity unit and fueltech (coal, gas, distillate, hydro, pu
 utility solar, batteries, bioenergy) for NEM and WEM, unit grain, daily, loaded into a **separate
 table** beside `ingestion.oe_facility_generation_data`, which, with its loader and
 `mv_oe_plant_monthly`, is unchanged. Started as a staging pilot (#32); since tracker issue #46
-(daily charts per GEM unit) it is loaded every week and released to production. Where this table
+(daily charts per GEM unit) it is loaded every week wherever migration 022 is applied. Where this table
 exists, the crosswalk places Australian plants unit by unit from it (`unit_gem_map`,
 `gem_unit_monthly`). OpenElectricity use for this work is permitted (decided by the user,
 2026-10-11).
@@ -25,7 +25,8 @@ exists, the crosswalk places Australian plants unit by unit from it (`unit_gem_m
   owned by `etl_writer`, not granted to `dashboard_ro`, refreshed only with
   `refresh_views.py --source oe_all_fuels`.
 - `public.mv_oe_unit_daily` and `public.oe_unit_weekly` (migration 027, needs 022): coal days and
-  weeks per unit, keyed like `unit_gem_map` (`facility_name`, `unit_code`), for the tracker's
+  weeks per unit (`unit_code`, the key `gem_unit_monthly` joins `unit_gem_map` on; `facility_name`
+  for display), for the tracker's
   daily and weekly charts. Unlike the monthly view, readable by `dashboard_ro`; refreshed with
   the monthly view by `refresh_views.py --source oe_all_fuels`. Design:
   `docs/DAILY_WEEKLY_DRILLDOWN.md`.
@@ -41,7 +42,11 @@ every database with migration 022: extracts both grids from the latest stored da
 furthest behind (`get_latest_date.py oe_all_fuels`) to each grid's last complete local day, loads
 the network-month parts, refreshes `--source oe_all_fuels` and reconciles each grid's manifest with
 the stored rows. It fails on an empty table unless `start_override` is set (backfill) and is
-skipped where 022 is not applied. Manual run: source "OE all fuels (Australia)".
+skipped where 022 is not applied; it also fails while either grid has no rows. Manual run: source
+"OE all fuels (Australia)". Backfill newest years first (`start_override` alone, then older years
+with both overrides): an oldest-first backfill hands the next weekly run a window it cannot
+finish. A month that fails while a later month loads is not fetched again by the weekly window:
+dispatch it with both overrides.
 
 ## Procedure (by hand: pilot years, backfill)
 
