@@ -38,6 +38,15 @@ SOURCE_CONFIG = {
         ),
         "MIN(latest_day)",
     ),
+    # Australia per unit (migration 022), per grid as "oe". Empty until its
+    # backfill: the weekly job's guard fails rather than extract from 1970.
+    "oe_all_fuels": (
+        (
+            "(SELECT MAX(TO_TIMESTAMP(timestamp_ms / 1000))::date AS latest_day "
+            "FROM oe_unit_generation_all_fuels GROUP BY network_code) per_network"
+        ),
+        "MIN(latest_day)",
+    ),
     "occto": ("occto_generation_data", "MAX(TO_TIMESTAMP(timestamp_ms / 1000))::date"),
     "chile": ("chile_generation_data", "MAX(TO_TIMESTAMP(timestamp_ms / 1000))::date"),
     # Empty until its backfill: the weekly job's guard fails on an empty table

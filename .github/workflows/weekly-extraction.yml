@@ -31,6 +31,7 @@ on:
           - 'NPP (India)'
           - 'ONS (Brazil)'
           - 'OE (Australia)'
+          - 'OE all fuels (Australia)'
           - 'OCCTO (Japan)'
           - 'Chile (Coordinador)'
           - 'Chile all fuels (Coordinador)'
@@ -521,6 +522,208 @@ jobs:
             extracted_data/*/*.jsonl
             extracted_data/*/logs/
             extracted_data/extraction_metadata_*.json
+          retention-days: 14
+
+  # ─────────────────────────────────────────────
+  # OpenElectricity (Australia) per unit, all fuels — every NEM and WEM unit,
+  # daily, into oe_unit_generation_all_fuels (migration 022). Where 022 is
+  # applied the tracker places Australian plants unit by unit from this table
+  # (gem_unit_monthly) and draws their days from mv_oe_unit_daily (027), so it
+  # has to stay as fresh as the facility table. Skipped until 022 is applied.
+  # Backfill: start/end overrides, newest years first (a first dispatch with
+  # only start_override, then older years with both), so a timed-out dispatch
+  # never leaves the next weekly run a window it cannot finish. A month that
+  # fails while a later one loads is not fetched again by the weekly window:
+  # dispatch it with start_override/end_override (the run's reconcile and
+  # "Fail on partial extraction" logs name it).
+  # ─────────────────────────────────────────────
+  extract-oe-all-fuels:
+    # After the facility job (same API key); !cancelled(), not always(): a
+    # cancelled workflow must not start database writes.
+    needs: [extract-oe]
+    if: ${{ !cancelled() && (github.event.inputs.source == '' || github.event.inputs.source == 'all' || github.event.inputs.source == 'OE (Australia)' || github.event.inputs.source == 'OE all fuels (Australia)') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    concurrency:
+      group: extract-oe-all-fuels
+      cancel-in-progress: false
+    outputs:
+      loaded: ${{ steps.load.outputs.loaded }}
+    steps:
+      - name: Checkout ETL repo
+        uses: actions/checkout@v4
+
+      - name: Is migration 022 applied, and does the table hold rows?
+        id: guard
+        env:
+          PGPASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          PGSSLMODE: require
+          START_OVERRIDE: ${{ inputs.start_override }}
+        # A query error fails the step: it must never pass as "not applied".
+        run: |
+          set -euo pipefail
+          q() {
+            psql -h "$POSTGRES_HOST" -p "${POSTGRES_PORT:-5432}" -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+                 -v ON_ERROR_STOP=1 -tA -c "$1"
+          }
+          # Two queries: PostgreSQL resolves every table a query names before
+          # running it, so the ledger's existence is asked first, on its own.
+          applied=$(q "SELECT to_regclass('ingestion.schema_migrations') IS NOT NULL")
+          if [ "$applied" = "t" ]; then
+            applied=$(q "SELECT EXISTS (SELECT 1 FROM ingestion.schema_migrations WHERE version = '022')")
+          fi
+          if [ "$applied" != "t" ]; then
+            echo "migration 022 not applied: skipped"
+            echo "applied=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "applied=true" >> "$GITHUB_OUTPUT"
+          # Both grids: the window starts at the grid furthest behind among the
+          # stored ones, so a grid with no rows would start at the other's date.
+          rows=$(q "SELECT EXISTS (SELECT 1 FROM ingestion.oe_unit_generation_all_fuels WHERE network_code = 'NEM')
+                       AND EXISTS (SELECT 1 FROM ingestion.oe_unit_generation_all_fuels WHERE network_code = 'WEM')")
+          if [ "$rows" != "t" ] && [ -z "$START_OVERRIDE" ]; then
+            echo "::error::oe_unit_generation_all_fuels lacks NEM or WEM rows: run the backfill (start_override)"
+            exit 1
+          fi
+
+      - name: Set up Python
+        if: steps.guard.outputs.applied == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install uv
+        if: steps.guard.outputs.applied == 'true'
+        uses: astral-sh/setup-uv@v4
+
+      - name: Checkout extractors repo
+        if: steps.guard.outputs.applied == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: nicholas-abad/energy-extractors
+          path: extractors
+          token: ${{ secrets.EXTRACTORS_REPO_TOKEN }}
+
+      - name: Install dependencies
+        if: steps.guard.outputs.applied == 'true'
+        run: |
+          uv sync
+          cd extractors && uv sync --extra openelectricity
+
+      - name: Resolve extraction window
+        if: steps.guard.outputs.applied == 'true'
+        id: latest
+        uses: ./.github/actions/resolve-window
+        with:
+          source: oe_all_fuels
+          start_override: ${{ inputs.start_override }}
+          end_override: ${{ inputs.end_override }}
+
+      - name: Extract OpenElectricity per-unit data
+        if: steps.guard.outputs.applied == 'true'
+        # One output dir per grid, so each keeps its own manifest, metadata
+        # and failures.json. The extractor stops at the grid's last complete
+        # local day and writes one part per network-month.
+        env:
+          OPENELECTRICITY_API_KEY: ${{ secrets.OE_API_KEY }}
+        run: |
+          cd extractors
+          for network in NEM WEM; do
+            uv run energy-extract openelectricity --all-fuels \
+              --network "$network" \
+              --start-date "${{ steps.latest.outputs.start_date }}" \
+              --end-date "${{ steps.latest.outputs.end_date }}" \
+              --output "../extracted_data/$network" \
+              --log-level INFO || { rc=$?; [ "$rc" -eq 2 ] || exit "$rc"; }
+          done
+
+      - name: Load OE per-unit data into Neon
+        if: steps.guard.outputs.applied == 'true'
+        id: load
+        # Atomic per network-month part; a part replaces its grid's rows for
+        # the days its file name declares. Every part is tried; `loaded` is set
+        # as soon as one is stored, so refresh-views waits for this job.
+        run: |
+          set -uo pipefail
+          failed=0
+          for f in extracted_data/*/oe_all_fuels/*/parts/*.jsonl; do
+            [ -e "$f" ] || continue
+            echo "Loading $f..."
+            if uv run python src/database_management.py load-data oe_all_fuels "$f"; then
+              echo "loaded=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "::error::load failed: $f"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - name: Refresh the per-unit views
+        # Also after a failed part, once another one loaded: the all-views
+        # refresh in refresh-views skips both views, so nothing else would
+        # publish the stored parts. mv_oe_all_fuels_unit_monthly (022) and
+        # mv_oe_unit_daily (027, skipped until applied).
+        if: ${{ !cancelled() && steps.guard.outputs.applied == 'true' && steps.load.outputs.loaded == 'true' }}
+        run: uv run python src/refresh_views.py --source oe_all_fuels
+
+      - name: Reconcile each grid's manifest with the stored rows
+        # Also after a failed load, so it names the days that are missing.
+        if: ${{ !cancelled() && steps.guard.outputs.applied == 'true' }}
+        # Per grid, over the days its extraction covered (its metadata's
+        # start/end, after the last-complete-day cap). A grid without metadata
+        # fails: the window starts at the latest stored day, before the last
+        # complete one, so every run has days to extract and a missing
+        # metadata file means the output went elsewhere or was never written.
+        # Every grid is checked, so one failing grid does not hide the other.
+        run: |
+          set -uo pipefail
+          failed=0
+          for network in NEM WEM; do
+            meta=$(ls extracted_data/$network/extraction_metadata_*.json 2>/dev/null | head -1 || true)
+            if [ -z "$meta" ]; then
+              echo "::error::$network: no extraction metadata under extracted_data/$network"
+              failed=1
+              continue
+            fi
+            uv run python src/check_oe_all_fuels.py reconcile \
+              "$(jq -r .start_date "$meta")" "$(jq -r .end_date "$meta")" \
+              "extracted_data/$network/oe_all_fuels/$network/manifest.jsonl" || failed=1
+          done
+          exit "$failed"
+
+      - name: Fail on partial extraction
+        # Also after a failed reconcile, so the failed network-months are printed.
+        if: ${{ !cancelled() && steps.guard.outputs.applied == 'true' }}
+        run: |
+          failed=0
+          for f in extracted_data/*/failures.json; do
+            [ -s "$f" ] || continue
+            echo "::error::partial extraction ($f) — failed network-months:"
+            cat "$f"
+            failed=1
+          done
+          [ "$failed" -eq 0 ]
+
+      - name: Redact secrets from artifact files (public repository)
+        id: redact
+        if: failure() && steps.guard.outputs.applied == 'true'
+        env:
+          ENTSOE_API_KEY: ${{ secrets.ENTSOE_API_KEY }}
+          OPENELECTRICITY_API_KEY: ${{ secrets.OE_API_KEY }}
+          CL_API_KEY: ${{ secrets.CL_API_KEY }}
+        run: python3 src/redact_artifacts.py extracted_data
+
+      - name: Upload artifacts (on failure only)
+        if: failure() && steps.guard.outputs.applied == 'true' && steps.redact.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: oe-all-fuels-extraction-${{ github.run_id }}
+          path: |
+            extracted_data/*/oe_all_fuels/*/manifest.jsonl
+            extracted_data/*/logs/
+            extracted_data/*/extraction_metadata_*.json
+            extracted_data/*/failures.json
           retention-days: 14
 
   # ─────────────────────────────────────────────
@@ -1174,8 +1377,8 @@ jobs:
     # revises history with ON CONFLICT DO UPDATE, so that is exactly what would
     # be missed). Side effect: a manual run for Climate TRACE alone now
     # refreshes ALL views (seconds to low minutes; well inside the timeout).
-    needs: [extract-eia, extract-ons, extract-entsoe, extract-npp, extract-oe, extract-occto, extract-chile, extract-chile-all-fuels, extract-climatetrace]
-    if: ${{ always() && (needs.extract-eia.result == 'success' || needs.extract-ons.result == 'success' || needs.extract-entsoe.result == 'success' || needs.extract-npp.result == 'success' || needs.extract-oe.result == 'success' || needs.extract-occto.result == 'success' || needs.extract-chile.result == 'success' || needs.extract-chile-all-fuels.result == 'success' || needs.extract-climatetrace.result == 'success' || needs.extract-entsoe.outputs.loaded == 'true' || needs.extract-chile-all-fuels.outputs.loaded == 'true') }}
+    needs: [extract-eia, extract-ons, extract-entsoe, extract-npp, extract-oe, extract-oe-all-fuels, extract-occto, extract-chile, extract-chile-all-fuels, extract-climatetrace]
+    if: ${{ always() && (needs.extract-eia.result == 'success' || needs.extract-ons.result == 'success' || needs.extract-entsoe.result == 'success' || needs.extract-npp.result == 'success' || needs.extract-oe.result == 'success' || needs.extract-occto.result == 'success' || needs.extract-chile.result == 'success' || needs.extract-chile-all-fuels.result == 'success' || needs.extract-oe-all-fuels.result == 'success' || needs.extract-climatetrace.result == 'success' || needs.extract-entsoe.outputs.loaded == 'true' || needs.extract-chile-all-fuels.outputs.loaded == 'true' || needs.extract-oe-all-fuels.outputs.loaded == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1367,7 +1570,7 @@ jobs:
         run: uv run python src/check_totals_drift.py
 
   # ─────────────────────────────────────────────
-  # Daily views reconcile with the monthly views (migrations 024, 025). Skips a
+  # Daily views reconcile with the monthly views (migrations 024, 025, 027). Skips a
   # view whose migration is not applied. Informational for its first runs
   # (continue-on-error); make it blocking, and add it to notify-failure.needs,
   # once it has passed on production.
@@ -1392,7 +1595,7 @@ jobs:
   # Notify on failure — create GitHub Issue
   # ─────────────────────────────────────────────
   notify-failure:
-    needs: [extract-eia, extract-ons, extract-entsoe, extract-npp, extract-oe, extract-occto, extract-chile, extract-chile-all-fuels, extract-climatetrace, fetch-gem, rebuild-crosswalk, refresh-views, check-crosswalk-drift, check-dashboard-ro-surface, check-source-freshness, check-totals-drift]
+    needs: [extract-eia, extract-ons, extract-entsoe, extract-npp, extract-oe, extract-oe-all-fuels, extract-occto, extract-chile, extract-chile-all-fuels, extract-climatetrace, fetch-gem, rebuild-crosswalk, refresh-views, check-crosswalk-drift, check-dashboard-ro-surface, check-source-freshness, check-totals-drift]
     if: ${{ always() && contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-latest
     steps:
@@ -1406,6 +1609,7 @@ jobs:
               'extract-entsoe': '${{ needs.extract-entsoe.result }}',
               'extract-npp': '${{ needs.extract-npp.result }}',
               'extract-oe': '${{ needs.extract-oe.result }}',
+              'extract-oe-all-fuels': '${{ needs.extract-oe-all-fuels.result }}',
               'extract-occto': '${{ needs.extract-occto.result }}',
               'extract-chile': '${{ needs.extract-chile.result }}',
               'extract-chile-all-fuels': '${{ needs.extract-chile-all-fuels.result }}',

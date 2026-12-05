@@ -32,7 +32,7 @@ each source stores:
   India's `THERMAL` is coal (user decision 2026-10-18; every THERMAL plant sits at a GEM coal plant,
   gas and diesel have their own labels `THER (GT)` / `THER (DG)`).
 
-## Views (migrations 024 and 025)
+## Views (migrations 024, 025 and 027)
 
 | Source | Daily view (materialized) | Weekly view (plain) | Grain | Completeness |
 |---|---|---|---|---|
@@ -42,6 +42,7 @@ each source stores:
 | NPP | `mv_npp_unit_daily` | `npp_unit_weekly` | plant, unit | complete (one report per unit-day) |
 | Open Electricity | `mv_oe_plant_daily` | `oe_plant_weekly` | facility_code, fueltech | always unknown (facility sums) |
 | OCCTO (025) | `mv_occto_unit_daily` | `occto_unit_weekly` | plant, unit | complete / partial / unknown |
+| Open Electricity per unit (027, needs 022) | `mv_oe_unit_daily` | `oe_unit_weekly` | network_code, unit_code (with facility_name) | always unknown (daily totals from the source) |
 
 No row for a day means not reported (never zero). Weekly views: `week_start` (ISO Monday),
 `days_reported`, `days_complete`, `days_in_period`, `is_complete`.
@@ -117,8 +118,13 @@ WHERE plant = $1 ORDER BY day, unit;
 **GEM-unit pages.** There are no GEM-unit daily views yet. Join the source daily views through
 `unit_gem_map`, as `gem_unit_monthly` does (ENTSO-E on `plant_key = plant_name`; India and Japan
 on `plant_key = plant` and `unit_key = unit`). Australia's unit map joins unit codes the facility
-rows lack, so use the facility rows. Dedicated GEM-unit daily views, and their place in the
-surface check, come with a later change.
+rows lack: where migration 027 is applied, use `mv_oe_unit_daily` / `oe_unit_weekly`
+joined on `source_system = 'OE' AND unit_key = unit_code` alone, as `gem_unit_monthly` does
+(`facility_name` is the newest name, for display; after a rename it differs from the map's
+`plant_key` until the next crosswalk run); elsewhere the
+tracker places Australia by facility, so use the facility rows. Migration 027 needs 022, Open
+Electricity's per-unit table, which the weekly run loads (`extract-oe-all-fuels`). Dedicated
+GEM-unit daily views, and their place in the surface check, come with a later change.
 
 **Surface lists.** Add the new names to `TRANSITIONAL` first, then to `SURFACE` once production
 has them.

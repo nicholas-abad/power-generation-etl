@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Daily/weekly generation views (migrations 024, 025): refresh registration and
+"""Daily/weekly generation views (migrations 024, 025, 027): refresh registration and
 the migration-aware refresh rule (no database)."""
 
 import sys
@@ -28,6 +28,14 @@ def test_each_daily_view_is_refreshed_with_its_source_and_gated_by_its_migration
         # refreshed after the source's monthly views
         views = refresh_views.SOURCE_VIEWS[source]
         assert views.index(view) == len(views) - 1
+
+
+def test_australian_unit_daily_view_refreshes_with_the_all_fuels_pilot_only():
+    # needs 022's table: never part of the default refresh the weekly job runs
+    views = refresh_views.STAGING_VIEWS["oe_all_fuels"]
+    assert views == ["mv_oe_all_fuels_unit_monthly", "mv_oe_unit_daily"]
+    assert refresh_views.MIGRATION_VIEWS["mv_oe_unit_daily"] == "027"
+    assert "mv_oe_unit_daily" not in refresh_views.ALL_VIEWS
 
 
 @pytest.mark.parametrize(

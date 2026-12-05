@@ -1,4 +1,4 @@
-"""Daily/weekly views (migrations 024, 025) on an isolated local PostgreSQL.
+"""Daily/weekly views (migrations 024, 025, 027) on an isolated local PostgreSQL.
 
 Runs the real migrations over a few raw rows per source and checks each daily
 row's day, energy, coverage and completeness, the weekly flags, and the
@@ -24,6 +24,7 @@ from sqlalchemy import create_engine
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import check_daily_rollups  # noqa: E402
+import get_latest_date  # noqa: E402
 from local_postgres import local_settings, verify_local_connection  # noqa: E402
 
 TABLES = [
@@ -80,12 +81,15 @@ def db(monkeypatch):
             cur.execute("GRANT SELECT ON ALL TABLES IN SCHEMA ingestion TO etl_writer")
             load_fixture(cur)
             cur.execute((ROOT / "schema/materialized_views.sql").read_text())
-        for migration in ["024_daily_weekly_generation.sql", "025_occto_daily.sql"]:
+        for migration in ["022_oe_all_fuels.sql", "024_daily_weekly_generation.sql",
+                          "025_occto_daily.sql", "027_oe_unit_daily.sql"]:  # fmt: skip
             subprocess.run(
                 ["psql", make_dsn(**test_parts), "-X", "-q", "-v", "ON_ERROR_STOP=1",
                  "-f", str(ROOT / "schema/migrations" / migration)],
                 check=True, capture_output=True, text=True,
             )  # fmt: skip
+        with conn.cursor() as cur:
+            load_oe_units(cur)
         monkeypatch.setattr(
             check_daily_rollups,
             "engine",
@@ -184,6 +188,36 @@ def load_fixture(cur):
     oe(ms(2026, 1, 31, 14), 70, "NEM", "NEMF")  # 1 February locally, January in UTC
 
 
+def load_oe_units(cur):
+    """Open Electricity unit rows (022), loaded after the migrations create the
+    table; both views over it are refreshed here."""
+
+    def unit(ts, mwh, network, facility, code, fueltech="coal_black", direction="injection"):
+        cur.execute(
+            "INSERT INTO ingestion.oe_unit_generation_all_fuels (extraction_run_id, created_at_ms,"
+            " network_code, facility_code, facility_name, unit_code, fueltech, direction, timestamp_ms,"
+            " energy_mwh) VALUES (%s, 1, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (RUN, network, facility, facility, code, fueltech, direction, ts, mwh),
+        )
+
+    unit(ms(2026, 1, 14, 14), 100, "NEM", "Plant A", "A1")  # 00:00 AEST on 15 January
+    unit(ms(2026, 1, 14, 14), 5, "NEM", "Plant A", "A1", direction="auxiliary")  # not generation
+    unit(ms(2026, 1, 14, 14), 40, "NEM", "Plant A", "A2", fueltech="gas_ocgt")  # not coal
+    unit(ms(2026, 1, 14, 16), 50, "WEM", "Plant W", "W1", fueltech="coal_brown")  # 00:00 AWST
+    unit(ms(2026, 1, 31, 14), 70, "NEM", "Plant A", "A1")  # 1 February locally
+    # renamed facility: every day takes the newest name, so the unit stays whole
+    unit(ms(2026, 1, 19, 14), 10, "NEM", "Old Name", "R1")
+    unit(ms(2026, 2, 19, 14), 20, "NEM", "New Name", "R1")
+    # mixed labels in a month: the month is coal only if MAX(fueltech) is, as the
+    # monthly view labels it, and then all its days count
+    unit(ms(2026, 3, 1, 14), 30, "NEM", "Plant M", "M1")
+    unit(ms(2026, 3, 2, 14), 10, "NEM", "Plant M", "M1", fueltech="gas_ocgt")  # month is gas
+    unit(ms(2026, 3, 1, 14), 30, "NEM", "Plant M", "M2")
+    unit(ms(2026, 3, 2, 14), 10, "NEM", "Plant M", "M2", fueltech="bioenergy_biomass")  # month is coal
+    cur.execute("REFRESH MATERIALIZED VIEW mv_oe_all_fuels_unit_monthly")
+    cur.execute("REFRESH MATERIALIZED VIEW mv_oe_unit_daily")
+
+
 def rows(conn, query):
     with conn.cursor() as cur:
         cur.execute(query)
@@ -213,6 +247,20 @@ def test_daily_rows_carry_the_right_day_energy_and_completeness(db):
         ("WEMF", "2026-01-15"),
         ("NEMF", "2026-02-01"),
     ]
+    assert rows(db, "SELECT facility_name, unit_code, day::text, generation_mwh, completeness"
+                    " FROM mv_oe_unit_daily ORDER BY 3, 2") == [
+        ("Plant A", "A1", "2026-01-15", 100.0, "unknown"),
+        ("Plant W", "W1", "2026-01-15", 50.0, "unknown"),
+        ("New Name", "R1", "2026-01-20", 10.0, "unknown"),
+        ("Plant A", "A1", "2026-02-01", 70.0, "unknown"),
+        ("New Name", "R1", "2026-02-20", 20.0, "unknown"),
+        ("Plant M", "M2", "2026-03-02", 30.0, "unknown"),
+        ("Plant M", "M2", "2026-03-03", 10.0, "unknown"),
+    ]  # fmt: skip
+    assert rows(db, "SELECT week_start::text, unit_code, generation_mwh FROM oe_unit_weekly"
+                    " WHERE unit_code = 'A1' ORDER BY 1") == [("2026-01-12", "A1", 100.0), ("2026-01-26", "A1", 70.0)]  # fmt: skip
+    assert rows(db, "SELECT has_table_privilege('dashboard_ro', 'mv_oe_unit_daily', 'SELECT'),"
+                    " has_table_privilege('dashboard_ro', 'oe_unit_weekly', 'SELECT')") == [(True, True)]  # fmt: skip
 
 
 def test_weekly_views_and_the_year_boundary(db):
@@ -223,7 +271,8 @@ def test_weekly_views_and_the_year_boundary(db):
 def test_every_daily_view_has_an_index_on_day(db):
     # days_in_period reads MAX(day): without the index each weekly query scans the whole daily view
     views = ["mv_entsoe_plant_daily", "mv_ons_plant_daily", "mv_chile_plant_daily",
-             "mv_npp_unit_daily", "mv_oe_plant_daily", "mv_occto_unit_daily"]  # fmt: skip
+             "mv_npp_unit_daily", "mv_oe_plant_daily", "mv_occto_unit_daily",
+             "mv_oe_unit_daily"]  # fmt: skip
     assert sorted(rows(db, "SELECT tablename FROM pg_indexes WHERE indexdef LIKE '% (day)'")) == sorted(
         (v,) for v in views
     )
@@ -240,3 +289,21 @@ def test_the_rollup_check_passes_and_catches_a_lost_row(db):
                     (ms(2026, 1, 2, 5),))  # fmt: skip
         cur.execute("REFRESH MATERIALIZED VIEW mv_ons_plant_daily")  # daily only: now disagrees
     assert check_daily_rollups.main() == 1
+
+
+def test_the_rollup_check_catches_a_stale_australian_unit_view(db):
+    with db.cursor() as cur:
+        cur.execute("DELETE FROM ingestion.oe_unit_generation_all_fuels WHERE unit_code = 'W1'")
+        cur.execute("REFRESH MATERIALIZED VIEW mv_oe_all_fuels_unit_monthly")  # monthly only
+    assert check_daily_rollups.main() == 1
+
+
+def test_the_weekly_australian_unit_window_starts_at_the_grid_furthest_behind(db, monkeypatch):
+    # NEM's newest row is 2 March, WEM's 14 January (UTC dates, as for "oe"):
+    # starting at NEM's would leave WEM's gap unfetched for good.
+    params = {k: v for k, v in db.info.dsn_parameters.items() if k in ("host", "port", "user", "dbname")}
+    monkeypatch.setattr(get_latest_date, "get_connection_url", lambda: "postgresql+psycopg2://")
+    monkeypatch.setattr(
+        get_latest_date, "create_engine", lambda url: create_engine(url, connect_args=params)
+    )
+    assert get_latest_date.get_latest_date("oe_all_fuels") == "2026-01-14"

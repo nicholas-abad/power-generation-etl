@@ -1,10 +1,13 @@
-# Australia (NEM + WEM) all fuels: staging pilot (tracker issue #32)
+# Australia (NEM + WEM) all fuels, per unit (tracker issues #32 and #46)
 
 Scope: every OpenElectricity unit and fueltech (coal, gas, distillate, hydro, pumped hydro, wind,
 utility solar, batteries, bioenergy) for NEM and WEM, unit grain, daily, loaded into a **separate
-staging-only table**. `ingestion.oe_facility_generation_data`, its loader, `mv_oe_plant_monthly`,
-the weekly job, the crosswalk and the tracker's coal filter are unchanged. Production is out of
-scope. OpenElectricity use for this work is permitted (decided by the user, 2026-10-11).
+table** beside `ingestion.oe_facility_generation_data`, which, with its loader and
+`mv_oe_plant_monthly`, is unchanged. Started as a staging pilot (#32); since tracker issue #46
+(daily charts per GEM unit) it is loaded every week wherever migration 022 is applied. Where this table
+exists, the crosswalk places Australian plants unit by unit from it (`unit_gem_map`,
+`gem_unit_monthly`). OpenElectricity use for this work is permitted (decided by the user,
+2026-10-11).
 
 ## Objects (migration 022)
 
@@ -21,11 +24,31 @@ scope. OpenElectricity use for this work is permitted (decided by the user, 2026
 - `public.mv_oe_all_fuels_unit_monthly`: monthly per unit × direction in **network-local months**,
   owned by `etl_writer`, not granted to `dashboard_ro`, refreshed only with
   `refresh_views.py --source oe_all_fuels`.
-- Rollback: `schema/migrations/rollback/022_oe_all_fuels.sql`.
+- `public.mv_oe_unit_daily` and `public.oe_unit_weekly` (migration 027, needs 022): coal days and
+  weeks per unit (`unit_code`, the key `gem_unit_monthly` joins `unit_gem_map` on; `facility_name`
+  for display), for the tracker's
+  daily and weekly charts. Unlike the monthly view, readable by `dashboard_ro`; refreshed with
+  the monthly view by `refresh_views.py --source oe_all_fuels`. Design:
+  `docs/DAILY_WEEKLY_DRILLDOWN.md`.
+- Rollback: `schema/migrations/rollback/022_oe_all_fuels.sql`, after
+  `schema/migrations/rollback/027_oe_unit_daily.sql` where 027 is applied.
 
 Do not add this table's totals to the facility table's: fossil units appear in both.
 
-## Procedure (staging)
+## Weekly run
+
+`extract-oe-all-fuels` in `.github/workflows/weekly-extraction.yml`, after the facility job, on
+every database with migration 022: extracts both grids from the latest stored day of the grid
+furthest behind (`get_latest_date.py oe_all_fuels`) to each grid's last complete local day, loads
+the network-month parts, refreshes `--source oe_all_fuels` and reconciles each grid's manifest with
+the stored rows. It fails on an empty table unless `start_override` is set (backfill) and is
+skipped where 022 is not applied; it also fails while either grid has no rows. Manual run: source
+"OE all fuels (Australia)". Backfill newest years first (`start_override` alone, then older years
+with both overrides): an oldest-first backfill hands the next weekly run a window it cannot
+finish. A month that fails while a later month loads is not fetched again by the weekly window:
+dispatch it with both overrides.
+
+## Procedure (by hand: pilot years, backfill)
 
 ```bash
 # 0. Before: fingerprint of the existing OE facility table

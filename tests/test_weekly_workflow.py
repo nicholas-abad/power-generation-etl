@@ -1,4 +1,4 @@
-"""Structure of .github/workflows/weekly-extraction.yml for the Chile jobs.
+"""Structure of .github/workflows/weekly-extraction.yml for the all-fuel jobs.
 
 The workflow cannot be run in CI; these checks read the YAML and catch wiring
 mistakes that only show up on a Sunday (a job missing from the failure issue,
@@ -25,6 +25,12 @@ WORKFLOW = (
 )
 JOBS = yaml.safe_load(WORKFLOW.read_text())["jobs"]
 ALL_FUELS = JOBS["extract-chile-all-fuels"]
+OE_ALL_FUELS = JOBS["extract-oe-all-fuels"]
+# job, the migration that creates its table, the table
+GUARDED = [
+    ("extract-chile-all-fuels", "019", "chile_generation_all_fuels"),
+    ("extract-oe-all-fuels", "022", "oe_unit_generation_all_fuels"),
+]
 
 
 def test_all_fuels_runs_after_the_coal_job_unless_cancelled():
@@ -43,8 +49,25 @@ def test_both_chile_jobs_share_one_concurrency_group():
     assert groups == {"coordinador-api"}
 
 
-def test_every_step_after_the_guard_needs_migration_019():
-    steps = ALL_FUELS["steps"]
+def test_oe_all_fuels_runs_after_the_facility_job_unless_cancelled():
+    assert OE_ALL_FUELS["needs"] == ["extract-oe"]
+    assert OE_ALL_FUELS["if"].startswith("${{ !cancelled() && (")
+    assert "always()" not in OE_ALL_FUELS["if"]
+    for source in ("'OE (Australia)'", "'OE all fuels (Australia)'", "'all'"):
+        assert source in OE_ALL_FUELS["if"]
+
+
+def test_every_dispatch_source_an_all_fuel_job_listens_to_is_offered():
+    on = yaml.safe_load(WORKFLOW.read_text())[True]  # YAML 1.1 reads "on" as True
+    offered = set(on["workflow_dispatch"]["inputs"]["source"]["options"])
+    for job, _, _ in GUARDED:
+        named = set(re.findall(r"inputs\.source == '([^']+)'", JOBS[job]["if"]))
+        assert named <= offered, job
+
+
+@pytest.mark.parametrize("job,migration,table", GUARDED)
+def test_every_step_after_the_guard_needs_its_migration(job, migration, table):
+    steps = JOBS[job]["steps"]
     guard = next(i for i, s in enumerate(steps) if s.get("id") == "guard")
     for step in steps[guard + 1 :]:
         assert "steps.guard.outputs.applied == 'true'" in step.get("if", ""), step[
@@ -52,22 +75,40 @@ def test_every_step_after_the_guard_needs_migration_019():
         ]
 
 
-def test_the_pilot_view_is_refreshed_before_reconcile():
-    names = [s["name"] for s in ALL_FUELS["steps"]]
-    refresh = next(
-        i
-        for i, n in enumerate(names)
-        if n.startswith("Refresh the all-fuel pilot view")
-    )
+@pytest.mark.parametrize("job,migration,table", GUARDED)
+def test_the_views_are_refreshed_before_reconcile(job, migration, table):
+    names = [s["name"] for s in JOBS[job]["steps"]]
+    refresh = next(i for i, n in enumerate(names) if n.startswith("Refresh the"))
     reconcile = next(i for i, n in enumerate(names) if n.startswith("Reconcile"))
     assert refresh < reconcile
 
 
-def test_refresh_views_runs_after_a_partial_all_fuel_load():
+def test_the_australian_views_are_refreshed_after_a_partial_load():
+    # The load step fails the job after a bad part, but the parts it stored
+    # must still reach the views: refresh-views' all-views refresh skips them.
+    step = next(s for s in OE_ALL_FUELS["steps"] if s["name"].startswith("Refresh the"))
+    assert step["if"].startswith("${{ !cancelled() && ")
+    assert "steps.load.outputs.loaded == 'true'" in step["if"]
+    assert "--source oe_all_fuels" in step["run"]
+
+
+def test_the_australian_reconcile_fails_when_a_grid_wrote_nothing(tmp_path):
+    # A local run once wrote the extractor's output outside extracted_data/;
+    # the job loaded nothing, reconciled nothing and passed.
+    script = next(s for s in OE_ALL_FUELS["steps"] if s["name"].startswith("Reconcile"))["run"]
+    (tmp_path / "extracted_data").mkdir()
+    rc = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True)
+    assert rc.returncode == 1 and "NEM: no extraction metadata" in rc.stdout
+
+
+@pytest.mark.parametrize("job,migration,table", GUARDED)
+def test_refresh_views_runs_after_a_partial_all_fuel_load(job, migration, table):
+    # Also so check-daily-rollups (after refresh-views) never compares a
+    # daily view with a monthly view this job is still refreshing.
     refresh = JOBS["refresh-views"]
-    assert "extract-chile-all-fuels" in refresh["needs"]
-    assert "needs.extract-chile-all-fuels.outputs.loaded == 'true'" in refresh["if"]
-    assert ALL_FUELS["outputs"]["loaded"] == "${{ steps.load.outputs.loaded }}"
+    assert job in refresh["needs"]
+    assert f"needs.{job}.outputs.loaded == 'true'" in refresh["if"]
+    assert JOBS[job]["outputs"]["loaded"] == "${{ steps.load.outputs.loaded }}"
 
 
 def test_every_job_the_notifier_needs_is_named_in_its_issue():
@@ -80,9 +121,11 @@ def test_every_job_the_notifier_needs_is_named_in_its_issue():
 # --- the guard step against a disposable LOCAL PostgreSQL ------------------
 
 
-def _guard(env_db: dict, start_override: str, tmp_path) -> tuple[int, str]:
+def _guard(
+    env_db: dict, start_override: str, tmp_path, job: str = "extract-chile-all-fuels"
+) -> tuple[int, str]:
     """Run the guard step's script as the runner would; (exit code, outputs)."""
-    script = next(s for s in ALL_FUELS["steps"] if s.get("id") == "guard")["run"]
+    script = next(s for s in JOBS[job]["steps"] if s.get("id") == "guard")["run"]
     out = tmp_path / "github_output"
     out.write_text("")
     env = {
@@ -126,34 +169,53 @@ def guard_db():
             conn.close()
 
 
-def test_guard_skips_without_the_ledger_or_019_and_fails_on_an_empty_table(
-    guard_db, tmp_path
+@pytest.mark.parametrize("job,migration,table", GUARDED)
+def test_guard_skips_without_the_ledger_or_its_migration_and_fails_on_an_empty_table(
+    guard_db, tmp_path, job, migration, table
 ):
     cur, env_db = guard_db
-    assert _guard(env_db, "", tmp_path) == (0, "applied=false\n")  # no ledger table
+
+    def guard(start_override=""):
+        return _guard(env_db, start_override, tmp_path, job)
+
+    assert guard() == (0, "applied=false\n")  # no ledger table
     cur.execute(
         "CREATE TABLE ingestion.schema_migrations (version TEXT PRIMARY KEY, notes TEXT)"
     )
-    assert _guard(env_db, "", tmp_path) == (0, "applied=false\n")  # ledger without 019
-    cur.execute("INSERT INTO ingestion.schema_migrations VALUES ('019', '')")
+    cur.execute("INSERT INTO ingestion.schema_migrations VALUES ('018', '')")
+    assert guard() == (0, "applied=false\n")  # ledger without the migration
+    cur.execute("INSERT INTO ingestion.schema_migrations VALUES (%s, '')", (migration,))
+    cur.execute(f"CREATE TABLE ingestion.{table} (timestamp_ms BIGINT, network_code TEXT)")
+    assert guard() == (1, "applied=true\n")  # empty: run the backfill
+    assert guard("2026-01-01") == (0, "applied=true\n")  # the backfill itself
+    cur.execute(f"INSERT INTO ingestion.{table} VALUES (1, 'NEM'), (1, 'WEM')")
+    assert guard() == (0, "applied=true\n")  # a weekly run
+
+
+def test_the_australian_guard_fails_while_one_grid_has_no_rows(guard_db, tmp_path):
+    # The window starts at the stored grid furthest behind: a grid with no rows
+    # would start at the other grid's date and never get its history.
+    cur, env_db = guard_db
     cur.execute(
-        "CREATE TABLE ingestion.chile_generation_all_fuels (timestamp_ms BIGINT)"
+        "CREATE TABLE ingestion.schema_migrations (version TEXT PRIMARY KEY, notes TEXT)"
     )
-    assert _guard(env_db, "", tmp_path) == (
-        1,
-        "applied=true\n",
-    )  # empty: run the backfill
-    assert _guard(env_db, "2026-01-01", tmp_path) == (
-        0,
-        "applied=true\n",
-    )  # the backfill itself
-    cur.execute("INSERT INTO ingestion.chile_generation_all_fuels VALUES (1)")
-    assert _guard(env_db, "", tmp_path) == (0, "applied=true\n")  # a weekly run
+    cur.execute("INSERT INTO ingestion.schema_migrations VALUES ('022', '')")
+    cur.execute(
+        "CREATE TABLE ingestion.oe_unit_generation_all_fuels (timestamp_ms BIGINT, network_code TEXT)"
+    )
+    cur.execute("INSERT INTO ingestion.oe_unit_generation_all_fuels VALUES (1, 'NEM')")
+    assert _guard(env_db, "", tmp_path, "extract-oe-all-fuels") == (1, "applied=true\n")
+    assert _guard(env_db, "2019-01-01", tmp_path, "extract-oe-all-fuels") == (0, "applied=true\n")
 
 
-def test_a_guard_query_error_fails_instead_of_skipping(guard_db, tmp_path):
+@pytest.mark.parametrize("job,migration,table", GUARDED)
+def test_a_guard_query_error_fails_instead_of_skipping(
+    guard_db, tmp_path, job, migration, table
+):
     _, env_db = guard_db
-    rc, out = _guard({**env_db, "POSTGRES_DB": "no_such_database"}, "", tmp_path)
+    rc, out = _guard(
+        {**env_db, "POSTGRES_DB": "no_such_database"}, "", tmp_path, job
+    )
     assert rc != 0 and "applied=false" not in out
 
 

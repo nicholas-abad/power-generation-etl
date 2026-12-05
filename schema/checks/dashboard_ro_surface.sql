@@ -54,7 +54,7 @@ BEGIN
     RETURN;
   END IF;
 
-  -- Daily and weekly generation (024, 025): expected once the ledger records the
+  -- Daily and weekly generation (024, 025, 027): expected once the ledger records the
   -- migration. GEM-unit daily views are not expected yet: nothing creates them;
   -- the change that adds them adds them here too.
   IF to_regclass('ingestion.schema_migrations') IS NOT NULL THEN
@@ -71,6 +71,10 @@ BEGIN
     -- Chile per fuel group (026): every fuel at the coal plants, grouped.
     IF EXISTS (SELECT 1 FROM ingestion.schema_migrations WHERE version = '026') THEN
       expected := expected || ARRAY['public.mv_chile_fuel_group_monthly'];
+    END IF;
+    -- Australia per unit (027, needs 022): keyed like unit_gem_map.
+    IF EXISTS (SELECT 1 FROM ingestion.schema_migrations WHERE version = '027') THEN
+      expected := expected || ARRAY['public.mv_oe_unit_daily', 'public.oe_unit_weekly'];
     END IF;
   END IF;
 
