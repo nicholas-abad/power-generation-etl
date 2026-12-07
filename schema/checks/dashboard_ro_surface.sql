@@ -76,6 +76,10 @@ BEGIN
     IF EXISTS (SELECT 1 FROM ingestion.schema_migrations WHERE version = '027') THEN
       expected := expected || ARRAY['public.mv_oe_unit_daily', 'public.oe_unit_weekly'];
     END IF;
+    -- Coal capacity per GEM plant and year (028), written by plant-data's fetch_gem.py.
+    IF EXISTS (SELECT 1 FROM ingestion.schema_migrations WHERE version = '028') THEN
+      expected := expected || ARRAY['public.gem_plant_capacity_yearly'];
+    END IF;
   END IF;
 
   -- 006: the dashboard role must not see INTO the ingestion schema at all.
